@@ -2,7 +2,7 @@
 
 Enough with pressing OK! The game saves and asks you to confirm all the time, makes you wait for a slow RE.NET connection, and plays a long transition after the title screen. This mod cuts that down so you get back to playing sooner.
 
-An ASI mod for the Steam version of Resident Evil Revelations. It confirms messages that have a single OK button, shortens the fixed waits of save and load messages to a tenth, and gives up on an unresponsive RE.NET connection after 3 seconds. The title screen, menus and messages play their animations at 4× speed, the eye sequence after the title screen is skipped, and so is the "Previously on" recap at the start of each episode. Each feature and speed can be changed in a settings file. It also fixes the episode ending screen staying on top of the results screen after some episodes.
+An ASI mod for the Steam version of Resident Evil Revelations. It confirms messages that have a single OK button, shortens the fixed waits of save and load messages to a tenth, and gives up on an unresponsive RE.NET connection after 3 seconds. The title screen, menus and messages play their animations at 4× speed, the eye sequence after the title screen is skipped, and so is the "Previously on" recap at the start of each episode. Raid results move through their scores 3× faster. Each feature and speed can be changed in a settings file.
 
 [한국어](README.ko.md)
 
@@ -44,6 +44,7 @@ On/off keys use `1` for on and `0` for off. Speeds are multipliers: `1` keeps th
 
 - After the eye sequence, the game spends several seconds loading before the main menu appears. That wait is not shortened.
 - Only known information messages are confirmed automatically. Messages that ask you to choose still wait for you.
+- After some episodes, the episode ending screen can stay on top of the results screen. The results still respond to the confirm button, so you can continue. This also happens with the mod's changes paused during the ending, and the cause is not known yet.
 
 ## Removal
 
