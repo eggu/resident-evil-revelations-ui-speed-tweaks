@@ -2,7 +2,7 @@
 
 Enough with pressing OK! The game saves and asks you to confirm all the time, makes you wait for a slow RE.NET connection, and plays a long transition after the title screen. This mod cuts that down so you get back to playing sooner.
 
-An ASI mod for the Steam version of Resident Evil Revelations. It confirms messages that have a single OK button, removes the fixed wait of save and load messages, and gives up on an unresponsive RE.NET connection after 3 seconds. The title screen, menus and messages play their animations at 4× speed, and the eye sequence after the title screen is skipped. Each feature and speed can be changed in a settings file.
+An ASI mod for the Steam version of Resident Evil Revelations. It confirms messages that have a single OK button, removes the fixed wait of save and load messages, and gives up on an unresponsive RE.NET connection after 3 seconds. The title screen, menus and messages play their animations at 4× speed, and the eye sequence after the title screen is skipped. Each feature and speed can be changed in a settings file. All changes apply only on the title screen and in the main menus; gameplay, episode endings and result screens run unchanged.
 
 [한국어](README.ko.md)
 
@@ -55,7 +55,7 @@ Requires Python 3.10+ and `i686-w64-mingw32-gcc`:
 python3 build.py
 ```
 
-The package is written to `dist/RERev-UI-Speed-Tweaks-1.0.0.zip`. Building does not need the game.
+The package is written to `dist/RERev-UI-Speed-Tweaks-1.0.1.zip`. Building does not need the game.
 
 ## License
 

@@ -6,10 +6,10 @@
 #define THISCALL __attribute__((thiscall))
 #define FIELD(type, object, offset) (*(type *)((BYTE *)(object) + (offset)))
 
-#define TIMER_RVA 0x00c8a92c
-#define TIMER_CODE_RVA 0x00422283
-#define ORIGINAL_TIMER 0x40400000L
 #define DEFAULT_RENET_TIMEOUT_MS 3000u
+// The title scene updates every frame on the title screen and in the main menus.
+// Every change is limited to that scene; gameplay, episode endings and results stay native.
+#define TITLE_SCENE_GRACE_MS 1000u
 
 static BOOL remove_save_display_wait, remove_save_load_message_waits, auto_close_complete;
 static BOOL auto_confirm_information, auto_confirm_startup, auto_confirm_renet;
@@ -113,6 +113,56 @@ static void load_settings(HINSTANCE module)
     renet_failure_speed = save_load_speed;
 }
 
+static volatile DWORD title_scene_tick;
+static volatile LONG title_scene_seen;
+
+// Called from the assembly stubs below, so it must not touch SSE or x87 registers.
+static BOOL rerev_in_title_scene(void) __asm__("rerev_in_title_scene");
+static BOOL __attribute__((used, target("general-regs-only"))) rerev_in_title_scene(void)
+{
+    return title_scene_seen && GetTickCount() - title_scene_tick < TITLE_SCENE_GRACE_MS;
+}
+
+// Sets ZF when the game is outside the title scene; preserves every register and xmm0-7.
+#define IN_TITLE_SCENE \
+    "pushal; sub $128, %esp;" \
+    "movups %xmm0, (%esp); movups %xmm1, 16(%esp); movups %xmm2, 32(%esp); movups %xmm3, 48(%esp);" \
+    "movups %xmm4, 64(%esp); movups %xmm5, 80(%esp); movups %xmm6, 96(%esp); movups %xmm7, 112(%esp);" \
+    "call rerev_in_title_scene; testb %al, %al;" \
+    "movups (%esp), %xmm0; movups 16(%esp), %xmm1; movups 32(%esp), %xmm2; movups 48(%esp), %xmm3;" \
+    "movups 64(%esp), %xmm4; movups 80(%esp), %xmm5; movups 96(%esp), %xmm6; movups 112(%esp), %xmm7;" \
+    "lea 128(%esp), %esp; popal;"
+
+// Replaces "mulss xmm0, [0x108a92c]" in the saving banner: no wait in the title scene only.
+static void __attribute__((naked, used)) banner_timer(void)
+{
+    __asm__(IN_TITLE_SCENE "jz 1f; xorps %xmm0, %xmm0; ret; 1: mulss 0x108a92c, %xmm0; ret");
+}
+
+// Replaces "mulss xmm0, [0x1097c74]" in the save flow message timers.
+static void __attribute__((naked, used)) save_message_timer(void)
+{
+    __asm__(IN_TITLE_SCENE "jz 1f; xorps %xmm0, %xmm0; ret; 1: mulss 0x1097c74, %xmm0; ret");
+}
+
+// Replace "mov reg, [0x11e0534]; fld [reg+0x38]" in the load flow message timers.
+static void __attribute__((naked, used)) load_message_timer_ecx(void)
+{
+    __asm__(IN_TITLE_SCENE "movl 0x11e0534, %ecx; jz 1f; fldz; ret; 1: flds 0x38(%ecx); ret");
+}
+
+static void __attribute__((naked, used)) load_message_timer_edx(void)
+{
+    __asm__(IN_TITLE_SCENE "movl 0x11e0534, %edx; jz 1f; fldz; ret; 1: flds 0x38(%edx); ret");
+}
+
+// Replaces "movss xmm0, [0x108c070]" (14.0) in the title exit wait.
+static float title_exit_wait __asm__("rerev_title_exit_wait") __attribute__((used)) = 14.0f;
+static void __attribute__((naked, used)) title_exit_timer(void)
+{
+    __asm__(IN_TITLE_SCENE "jz 1f; movss rerev_title_exit_wait, %xmm0; ret; 1: movss 0x108c070, %xmm0; ret");
+}
+
 static const BYTE timer_setup[] = {
     0xf3, 0x0f, 0x10, 0x40, 0x38,                 // movss xmm0,[eax+0x38]
     0xf3, 0x0f, 0x59, 0x05, 0x2c, 0xa9, 0x08, 0x01 // mulss xmm0,[0x108a92c]
@@ -131,25 +181,6 @@ static BOOL supported_image(void)
            pe->OptionalHeader.SizeOfImage == 0x00e1a000;
 }
 
-static const char *remove_display_wait(void)
-{
-    const BYTE *base = (const void *)0x400000;
-    if (memcmp(base + TIMER_CODE_RVA, timer_setup, sizeof timer_setup) != 0)
-        return "Save UI unavailable.\r\n";
-
-    // The existing state machine still waits for the close flag at object +0x274.
-    volatile LONG *timer = (volatile LONG *)(base + TIMER_RVA);
-    DWORD previous;
-    if (!VirtualProtect((void *)timer, sizeof *timer, PAGE_READWRITE, &previous))
-        return "Could not change the save UI timer protection.\r\n";
-    LONG old = InterlockedCompareExchange(timer, 0, ORIGINAL_TIMER);
-    DWORD unused;
-    if (!VirtualProtect((void *)timer, sizeof *timer, previous, &unused))
-        OutputDebugStringA("RERev UI Speed Tweaks: could not restore page protection.\r\n");
-    return old == ORIGINAL_TIMER ? "Save display wait disabled.\r\n"
-                                 : "Save UI timer value changed.\r\n";
-}
-
 static BOOL patch_code(uintptr_t address, const BYTE *expected, const BYTE *replacement, SIZE_T size)
 {
     BYTE *site = (void *)address;
@@ -165,21 +196,38 @@ static BOOL patch_code(uintptr_t address, const BYTE *expected, const BYTE *repl
     return TRUE;
 }
 
+// Replaces an instruction with a call to a stub, padding the rest with NOPs.
+static BOOL patch_call(uintptr_t site, const BYTE *expected, SIZE_T size, void (*stub)(void))
+{
+    BYTE replacement[16];
+    if (size < 5 || size > sizeof replacement)
+        return FALSE;
+    memset(replacement, 0x90, size);
+    replacement[0] = 0xe8;
+    uint32_t displacement = (uintptr_t)stub - site - 5;
+    memcpy(replacement + 1, &displacement, sizeof displacement);
+    return patch_code(site, expected, replacement, size);
+}
+
+static BOOL remove_display_wait(void)
+{
+    // The existing state machine still waits for the close flag at object +0x274.
+    return patch_call(0x822288, timer_setup + 5, 8, banner_timer);
+}
+
 static BOOL remove_save_load_waits(void)
 {
-    // Keep the save manager's busy checks and zero only the message timers.
+    // Keep the save manager's busy checks and skip only the message timers.
     const BYTE save_timer[] = {0xf3, 0x0f, 0x59, 0x05, 0x74, 0x7c, 0x09, 0x01};
-    const BYTE zero_timer[] = {0x0f, 0x57, 0xc0, 0x90, 0x90, 0x90, 0x90, 0x90};
     const uintptr_t save_sites[] = {0x8b18d7, 0x8b190f, 0x8b20c3, 0x8b29e9, 0x8b3c12};
     BOOL applied = TRUE;
     for (unsigned i = 0; i < sizeof save_sites / sizeof *save_sites; ++i)
-        applied &= patch_code(save_sites[i], save_timer, zero_timer, sizeof save_timer);
+        applied &= patch_call(save_sites[i], save_timer, sizeof save_timer, save_message_timer);
 
-    const BYTE load_timer_ecx[] = {0xd9, 0x41, 0x38};
-    const BYTE load_timer_edx[] = {0xd9, 0x42, 0x38};
-    const BYTE load_zero[] = {0xd9, 0xee, 0x90};
-    applied &= patch_code(0x8b1c59, load_timer_ecx, load_zero, sizeof load_zero);
-    applied &= patch_code(0x8b2490, load_timer_edx, load_zero, sizeof load_zero);
+    const BYTE load_timer_ecx[] = {0x8b, 0x0d, 0x34, 0x05, 0x1e, 0x01, 0xd9, 0x41, 0x38};
+    const BYTE load_timer_edx[] = {0x8b, 0x15, 0x34, 0x05, 0x1e, 0x01, 0xd9, 0x42, 0x38};
+    applied &= patch_call(0x8b1c53, load_timer_ecx, sizeof load_timer_ecx, load_message_timer_ecx);
+    applied &= patch_call(0x8b248a, load_timer_edx, sizeof load_timer_edx, load_message_timer_edx);
     return applied;
 }
 
@@ -188,7 +236,7 @@ static uint32_t THISCALL create_renet_request(void *steam_http, int method, cons
     uintptr_t *methods = *(uintptr_t **)steam_http;
     uint32_t request = ((uint32_t (THISCALL *)(void *, int, const char *))methods[0])(
         steam_http, method, url);
-    if (!request || method != 1)
+    if (!request || method != 1 || !rerev_in_title_scene())
         return request;
 
     const char *path = url;
@@ -250,6 +298,8 @@ static BOOL startup_autosave_notice(unsigned file, unsigned id)
 
 static BYTE THISCALL single_ok(BYTE *dialog)
 {
+    if (!rerev_in_title_scene())
+        return ((BYTE (THISCALL *)(BYTE *))0x7c2ca0)(dialog);
     unsigned file = FIELD(unsigned, dialog, 0x2bc);
     unsigned id = FIELD(unsigned, dialog, 0x2b8);
     if (auto_close_complete &&
@@ -283,6 +333,7 @@ static void __attribute__((naked, used)) renet_failure_input(void)
             "cmpl $2, 0x2b0(%esi); jne 2f;"
             "cmpl $33, 0x2bc(%esi); jne 2f;"
             "cmpl $0x13, 0x2b8(%esi); jne 2f;"
+            IN_TITLE_SCENE "jz 2f;"
             "1: push $0x7c477f; ret;"
             "2: push $0x7c481e; ret");
 }
@@ -295,6 +346,7 @@ static void __attribute__((naked, used)) title_notice_input(void)
             "cmpl $2, 0x2b0(%esi); jne 2f;"
             "cmpl $6, 0x2bc(%esi); jne 2f;"
             "cmpl $0x25, 0x2b8(%esi); jne 2f;"
+            IN_TITLE_SCENE "jz 2f;"
             "1: push $0x7c2ea9; ret;"
             "2: push $0x7c2f48; ret");
 }
@@ -346,7 +398,7 @@ static float timeline_speed(BYTE *screen)
 
 static void THISCALL menu_timeline(BYTE *screen)
 {
-    const float speed = timeline_speed(screen);
+    const float speed = rerev_in_title_scene() ? timeline_speed(screen) : 1.0f;
     if (speed == 1.0f) {
         ((void (THISCALL *)(BYTE *))0xba0700)(screen);
         return;
@@ -358,26 +410,33 @@ static void THISCALL menu_timeline(BYTE *screen)
 
 static void THISCALL menu_fade(BYTE *fade, float delta)
 {
-    ((void (THISCALL *)(BYTE *, float))0x7c1dc0)(fade, delta * menu_fade_speed);
+    if (rerev_in_title_scene())
+        delta *= menu_fade_speed;
+    ((void (THISCALL *)(BYTE *, float))0x7c1dc0)(fade, delta);
 }
 
 static void THISCALL startup_notice_fade(BYTE *fade, float delta)
 {
     BYTE *dialog = fade - 0x288;
-    if (startup_autosave_notice(FIELD(unsigned, dialog, 0x2bc), FIELD(unsigned, dialog, 0x2b8)))
+    if (rerev_in_title_scene() &&
+        startup_autosave_notice(FIELD(unsigned, dialog, 0x2bc), FIELD(unsigned, dialog, 0x2b8)))
         delta *= startup_notice_speed;
     ((void (THISCALL *)(BYTE *, float))0x7c1dc0)(fade, delta);
 }
 
 static void THISCALL title_fade_out(BYTE *fade, float duration, unsigned channel)
 {
-    ((void (THISCALL *)(BYTE *, float, unsigned))0x8cabb0)(fade, duration / title_exit_fade_speed, channel);
+    if (rerev_in_title_scene())
+        duration /= title_exit_fade_speed;
+    ((void (THISCALL *)(BYTE *, float, unsigned))0x8cabb0)(fade, duration, channel);
 }
 
 static BYTE THISCALL update_title_scene(BYTE *scene)
 {
     static BOOL eye_faded;
-    if (FIELD(unsigned, scene, 0x30) != 12) {
+    title_scene_tick = GetTickCount();
+    title_scene_seen = TRUE;
+    if (!skip_eye_sequence || FIELD(unsigned, scene, 0x30) != 12) {
         eye_faded = FALSE;
     } else {
         BYTE *timeline = FIELD(BYTE *, scene, 0x90);
@@ -419,8 +478,13 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID reserved)
         log_line(log, "Unsupported executable.\r\n");
     } else {
         load_settings(module);
+        // Every other change checks this hook, so it is installed first and always.
+        log_line(log, install_call(0x84152b, 0x83cc60, (uintptr_t)update_title_scene)
+            ? "Title scene hook enabled; changes apply only on the title screen and main menus.\r\n"
+            : "Title scene patch conflict; all changes stay inactive.\r\n");
         if (remove_save_display_wait)
-            log_line(log, remove_display_wait());
+            log_line(log, remove_display_wait()
+                ? "Save display wait disabled.\r\n" : "Save display timer patch conflict.\r\n");
         if (remove_save_load_message_waits)
             log_line(log, remove_save_load_waits()
                 ? "Save and load message waits disabled.\r\n" : "Save or load message timer patch conflict.\r\n");
@@ -444,18 +508,17 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID reserved)
                 ? "RE.NET failure auto-confirm enabled.\r\n" : "RE.NET confirm patch conflict.\r\n");
         }
         if (title_exit_timer_speed != 1.0f) {
-            const float title_transition = 14.0f;
-            const float adjusted_title_transition = title_transition / title_exit_timer_speed;
-            log_line(log, patch_code(0x108c070, (const BYTE *)&title_transition,
-                                     (const BYTE *)&adjusted_title_transition, sizeof title_transition)
+            const BYTE title_wait[] = {0xf3, 0x0f, 0x10, 0x05, 0x70, 0xc0, 0x08, 0x01};
+            title_exit_wait = 14.0f / title_exit_timer_speed;
+            log_line(log, *(const float *)0x108c070 == 14.0f &&
+                          patch_call(0x835785, title_wait, sizeof title_wait, title_exit_timer)
                 ? "Title exit timer speed override enabled.\r\n" : "Title exit timer patch conflict.\r\n");
         }
         if (title_exit_fade_speed != 1.0f)
             log_line(log, install_call(0x83d06f, 0x8cabb0, (uintptr_t)title_fade_out)
                 ? "Title scene fade-out speed override enabled.\r\n" : "Title scene fade-out patch conflict.\r\n");
         if (skip_eye_sequence)
-            log_line(log, install_call(0x84152b, 0x83cc60, (uintptr_t)update_title_scene)
-                ? "Title eye sequence shortened.\r\n" : "Title eye sequence patch conflict.\r\n");
+            log_line(log, "Title eye sequence shortened.\r\n");
         if (menu_timeline_speed != 1.0f || title_timeline_speed != 1.0f || main_menu_opening_speed != 1.0f ||
             save_load_speed != 1.0f || startup_notice_speed != 1.0f || renet_failure_speed != 1.0f)
             log_line(log, install_call(0x847453, 0xba0700, (uintptr_t)menu_timeline)
