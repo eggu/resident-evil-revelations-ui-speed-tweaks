@@ -106,37 +106,36 @@ static void load_settings(HINSTANCE module)
     message_speed = animation_speed(path, L"Messages");
 }
 
-// The title scene updates every frame on the title screen and in the main menus. Outside it
-// (gameplay, episode endings, results) only the save/load waits and the quit confirmations change:
-// a build with everything active in gameplay left the results screen undrawn after an episode.
-#define TITLE_SCENE_GRACE_MS 1000u
-static volatile DWORD title_scene_tick;
-static volatile LONG title_scene_seen;
+// Results stayed undrawn behind the episode ending in builds with every change active, while a
+// build without in-game changes continued normally. While uGUI_EpisodeEnding updates (and for a
+// short time after it), the game runs unchanged; the save/load waits stay shorter.
+#define EPISODE_ENDING_GRACE_MS 2000u
+static volatile DWORD episode_ending_tick;
+static volatile LONG episode_ending_seen;
 
 // Called from the assembly stubs below, so it must not touch SSE or x87 registers.
-static BOOL rerev_in_title_scene(void) __asm__("rerev_in_title_scene");
-static BOOL __attribute__((used, target("general-regs-only"))) rerev_in_title_scene(void)
+static BOOL rerev_changes_allowed(void) __asm__("rerev_changes_allowed");
+static BOOL __attribute__((used, target("general-regs-only"))) rerev_changes_allowed(void)
 {
-    return title_scene_seen && GetTickCount() - title_scene_tick < TITLE_SCENE_GRACE_MS;
+    return !episode_ending_seen || GetTickCount() - episode_ending_tick >= EPISODE_ENDING_GRACE_MS;
 }
 
-// Sets ZF when the game is outside the title scene; preserves every register and xmm0-7.
-#define IN_TITLE_SCENE \
+static void THISCALL update_episode_ending(BYTE *screen)
+{
+    episode_ending_tick = GetTickCount();
+    episode_ending_seen = TRUE;
+    ((void (THISCALL *)(BYTE *))0x79d760)(screen);
+}
+
+// Sets ZF while the episode ending runs; preserves every register and xmm0-7.
+#define CHANGES_ALLOWED \
     "pushal; sub $128, %esp;" \
     "movups %xmm0, (%esp); movups %xmm1, 16(%esp); movups %xmm2, 32(%esp); movups %xmm3, 48(%esp);" \
     "movups %xmm4, 64(%esp); movups %xmm5, 80(%esp); movups %xmm6, 96(%esp); movups %xmm7, 112(%esp);" \
-    "call rerev_in_title_scene; testb %al, %al;" \
+    "call rerev_changes_allowed; testb %al, %al;" \
     "movups (%esp), %xmm0; movups 16(%esp), %xmm1; movups 32(%esp), %xmm2; movups 48(%esp), %xmm3;" \
     "movups 64(%esp), %xmm4; movups 80(%esp), %xmm5; movups 96(%esp), %xmm6; movups 112(%esp), %xmm7;" \
     "lea 128(%esp), %esp; popal;"
-
-// "Are you sure you want to quit?" on the results screen and "Quit game?" in the pause menu.
-static BOOL quit_confirmation(BYTE *dialog)
-{
-    unsigned file = FIELD(unsigned, dialog, 0x2bc);
-    unsigned id = FIELD(unsigned, dialog, 0x2b8);
-    return (file == 5 && id == 0x18) || (file == 3 && id == 0x17);
-}
 
 static float wait_scale __asm__("rerev_wait_scale") __attribute__((used)) = 1.0f;
 
@@ -168,7 +167,7 @@ static void __attribute__((naked, used)) load_message_timer_edx(void)
 static float title_exit_wait __asm__("rerev_title_exit_wait") __attribute__((used)) = 14.0f;
 static void __attribute__((naked, used)) title_exit_timer(void)
 {
-    __asm__(IN_TITLE_SCENE "jz 1f; movss rerev_title_exit_wait, %xmm0; ret; 1: movss 0x108c070, %xmm0; ret");
+    __asm__(CHANGES_ALLOWED "jz 1f; movss rerev_title_exit_wait, %xmm0; ret; 1: movss 0x108c070, %xmm0; ret");
 }
 
 static const BYTE timer_setup[] = {
@@ -246,7 +245,7 @@ static uint32_t THISCALL create_renet_request(void *steam_http, int method, cons
     uintptr_t *methods = *(uintptr_t **)steam_http;
     uint32_t request = ((uint32_t (THISCALL *)(void *, int, const char *))methods[0])(
         steam_http, method, url);
-    if (!request || method != 1 || !rerev_in_title_scene())
+    if (!request || method != 1 || !rerev_changes_allowed())
         return request;
 
     const char *path = url;
@@ -302,7 +301,7 @@ static BOOL startup_autosave_notice(unsigned file, unsigned id)
 
 static BYTE THISCALL single_ok(BYTE *dialog)
 {
-    if (!rerev_in_title_scene())
+    if (!rerev_changes_allowed())
         return ((BYTE (THISCALL *)(BYTE *))0x7c2ca0)(dialog);
     unsigned file = FIELD(unsigned, dialog, 0x2bc);
     unsigned id = FIELD(unsigned, dialog, 0x2b8);
@@ -324,7 +323,7 @@ static void __attribute__((naked, used)) renet_failure_input(void)
             "cmpl $2, 0x2b0(%esi); jne 2f;"
             "cmpl $33, 0x2bc(%esi); jne 2f;"
             "cmpl $0x13, 0x2b8(%esi); jne 2f;"
-            IN_TITLE_SCENE "jz 2f;"
+            CHANGES_ALLOWED "jz 2f;"
             "1: push $0x7c477f; ret;"
             "2: push $0x7c481e; ret");
 }
@@ -337,7 +336,7 @@ static void __attribute__((naked, used)) title_notice_input(void)
             "cmpl $2, 0x2b0(%esi); jne 2f;"
             "cmpl $6, 0x2bc(%esi); jne 2f;"
             "cmpl $0x25, 0x2b8(%esi); jne 2f;"
-            IN_TITLE_SCENE "jz 2f;"
+            CHANGES_ALLOWED "jz 2f;"
             "1: push $0x7c2ea9; ret;"
             "2: push $0x7c2f48; ret");
 }
@@ -355,7 +354,7 @@ static float timeline_speed(BYTE *screen)
     switch (FIELD(uintptr_t, screen, 0)) {
     case 0x1082c60: // uGUI_CutInRevel: confirmations (quit, save) and notices
     case 0x1082d88: // uGUI_CutInReNet
-        return rerev_in_title_scene() || quit_confirmation(screen) ? message_speed : 1.0f;
+        return message_speed;
     case 0x108bd78: { // Main menu information and opening graphics
         BYTE *title_scene = FIELD(BYTE *, screen, 0xc90);
         return title_scene && FIELD(unsigned, title_scene, 0x30) == 0x1e
@@ -383,8 +382,7 @@ static float timeline_speed(BYTE *screen)
 
 static void THISCALL menu_timeline(BYTE *screen)
 {
-    const float speed = rerev_in_title_scene() || FIELD(uintptr_t, screen, 0) == 0x1082c60 ||
-                        FIELD(uintptr_t, screen, 0) == 0x1082d88 ? timeline_speed(screen) : 1.0f;
+    const float speed = rerev_changes_allowed() ? timeline_speed(screen) : 1.0f;
     if (speed == 1.0f) {
         ((void (THISCALL *)(BYTE *))0xba0700)(screen);
         return;
@@ -396,22 +394,21 @@ static void THISCALL menu_timeline(BYTE *screen)
 
 static void THISCALL menu_fade(BYTE *fade, float delta)
 {
-    if (rerev_in_title_scene())
+    if (rerev_changes_allowed())
         delta *= menu_fade_speed;
     ((void (THISCALL *)(BYTE *, float))0x7c1dc0)(fade, delta);
 }
 
 static void THISCALL message_fade(BYTE *fade, float delta)
 {
-    // Both message window classes keep this fade at +0x288.
-    if (rerev_in_title_scene() || quit_confirmation(fade - 0x288))
+    if (rerev_changes_allowed())
         delta *= message_speed;
     ((void (THISCALL *)(BYTE *, float))0x7c1dc0)(fade, delta);
 }
 
 static void THISCALL title_fade_out(BYTE *fade, float duration, unsigned channel)
 {
-    if (rerev_in_title_scene())
+    if (rerev_changes_allowed())
         duration /= title_exit_fade_speed;
     ((void (THISCALL *)(BYTE *, float, unsigned))0x8cabb0)(fade, duration, channel);
 }
@@ -419,9 +416,7 @@ static void THISCALL title_fade_out(BYTE *fade, float duration, unsigned channel
 static BYTE THISCALL update_title_scene(BYTE *scene)
 {
     static BOOL eye_faded;
-    title_scene_tick = GetTickCount();
-    title_scene_seen = TRUE;
-    if (!skip_eye_sequence || FIELD(unsigned, scene, 0x30) != 12) {
+    if (FIELD(unsigned, scene, 0x30) != 12) {
         eye_faded = FALSE;
     } else {
         BYTE *timeline = FIELD(BYTE *, scene, 0x90);
@@ -463,10 +458,13 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID reserved)
         log_line(log, "Unsupported executable.\r\n");
     } else {
         load_settings(module);
-        // Every change other than the save/load waits and quit confirmations checks this hook.
-        log_line(log, install_call(0x84152b, 0x83cc60, (uintptr_t)update_title_scene)
-            ? "Title scene hook enabled; most changes apply only on the title screen and main menus.\r\n"
-            : "Title scene patch conflict; most changes stay inactive.\r\n");
+        // Every change other than the save/load waits checks this hook.
+        const uintptr_t episode_ending_update = 0x79d760;
+        const uintptr_t hooked_update = (uintptr_t)update_episode_ending;
+        log_line(log, patch_code(0x107f750, (const BYTE *)&episode_ending_update,
+                                 (const BYTE *)&hooked_update, sizeof hooked_update)
+            ? "Episode ending guard enabled; the game runs unchanged during episode endings.\r\n"
+            : "Episode ending guard conflict; in-game changes stay as they are.\r\n");
         if (save_load_wait_scale != 1.0f) {
             // The game still closes save and load messages itself, only sooner.
             wait_scale = save_load_wait_scale;
@@ -505,7 +503,8 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID reserved)
             log_line(log, install_call(0x83d06f, 0x8cabb0, (uintptr_t)title_fade_out)
                 ? "Title scene fade-out speed override enabled.\r\n" : "Title scene fade-out patch conflict.\r\n");
         if (skip_eye_sequence)
-            log_line(log, "Title eye sequence shortened.\r\n");
+            log_line(log, install_call(0x84152b, 0x83cc60, (uintptr_t)update_title_scene)
+                ? "Title eye sequence shortened.\r\n" : "Title eye sequence patch conflict.\r\n");
         if (menu_timeline_speed != 1.0f || title_timeline_speed != 1.0f || main_menu_opening_speed != 1.0f ||
             message_speed != 1.0f)
             log_line(log, install_call(0x847453, 0xba0700, (uintptr_t)menu_timeline)
