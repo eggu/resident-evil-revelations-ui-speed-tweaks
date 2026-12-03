@@ -2,7 +2,7 @@
 
 Enough with pressing OK! The game saves and asks you to confirm all the time, makes you wait for a slow RE.NET connection, and plays a long transition after the title screen. This mod cuts that down so you get back to playing sooner.
 
-An ASI mod for the Steam version of Resident Evil Revelations. It confirms messages that have a single OK button, shortens the fixed waits of save and load messages to a tenth, and gives up on an unresponsive RE.NET connection after 3 seconds. The title screen, menus and messages play their animations at 4× speed, and the eye sequence after the title screen is skipped. Each feature and speed can be changed in a settings file.
+An ASI mod for the Steam version of Resident Evil Revelations. It confirms messages that have a single OK button, shortens the fixed waits of save and load messages to a tenth, and gives up on an unresponsive RE.NET connection after 3 seconds. The title screen, menus and messages play their animations at 4× speed, and the eye sequence after the title screen is skipped. Each feature and speed can be changed in a settings file. During gameplay only the shorter save/load waits and faster quit confirmations apply; everything else applies on the title screen and in the main menus, so episode endings and result screens keep their normal flow.
 
 [한국어](README.ko.md)
 
@@ -33,7 +33,7 @@ Edit `RERev.UISpeedTweaks.ini` with a text editor, then restart the game. A miss
 | `[SkipTitleEyeSequence]` | `Enabled` | 1 | 0–1 | Fades the eye sequence after the title screen to black and skips the rest |
 | `[SkipTitleEyeSequence]` | `FadeSpeed` | 4 | 0.25–16 | Speed of that fade (`1` takes 0.5 seconds) |
 | `[AnimationSpeed]` | `Title` | 4 | 0.25–16 | Title screen animations, and the wait and fade after pressing start |
-| `[AnimationSpeed]` | `Menu` | 4 | 0.25–16 | Menu animations and fades, including the pause menu, save slot screen and main menu opening |
+| `[AnimationSpeed]` | `Menu` | 4 | 0.25–16 | Menu animations and fades, including the save slot screen and main menu opening (title screen and main menus) |
 | `[AnimationSpeed]` | `Messages` | 4 | 0.25–16 | Message window animations and fades, such as the quit confirmation, save/load messages and RE.NET messages |
 
 On/off keys use `1` for on and `0` for off. Speeds are multipliers: `1` keeps the original speed and turns that change off. A value outside its range uses the default.
@@ -55,7 +55,7 @@ Requires Python 3.10+ and `i686-w64-mingw32-gcc`:
 python3 build.py
 ```
 
-The package is written to `dist/RERev-UI-Speed-Tweaks-1.0.1.zip`. Building does not need the game.
+The package is written to `dist/RERev-UI-Speed-Tweaks-1.0.2.zip`. Building does not need the game.
 
 ## License
 
