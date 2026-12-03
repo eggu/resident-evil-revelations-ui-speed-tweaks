@@ -121,11 +121,49 @@ static BOOL __attribute__((used, target("general-regs-only"))) rerev_changes_all
     return !episode_ending_seen || GetTickCount() - episode_ending_tick >= EPISODE_ENDING_GRACE_MS;
 }
 
+// After some episodes (5 and 7 so far), uGUI_EpisodeEnding, the uGUISubtitles that share its
+// GUI resource stay drawn over the running results screen; the task that
+// owns the ending only ever calls uGUI_EpisodeTitle's close function. Once the results screen
+// runs, hide them the way the game hides its own screens (clearing +0xc bits 0xc00).
+#define UNIT_DRAWN 0xc00u
+static volatile DWORD result_screen_tick;
+static volatile LONG result_screen_seen;
+
+static void THISCALL update_result_screen(BYTE *screen)
+{
+    if ((FIELD(unsigned, screen, 0x148) & 1) && FIELD(void *, screen, 0xf0) && FIELD(unsigned, screen, 0x3cc)) {
+        result_screen_tick = GetTickCount();
+        result_screen_seen = TRUE;
+    }
+    ((void (THISCALL *)(BYTE *))0x81bae0)(screen);
+}
+
+static void hide_episode_ending(BYTE *ending)
+{
+    void *resource = FIELD(void *, ending, 0xf0);
+    FIELD(unsigned, ending, 0xc) &= ~UNIT_DRAWN;
+    FIELD(unsigned, ending, 0x148) &= ~1u;
+    BYTE *units = *(BYTE **)0x11e0184;
+    unsigned groups = units ? FIELD(unsigned, units, 0x620) : 0;
+    for (unsigned i = 0; i < groups && i < 64; ++i)
+        for (BYTE *unit = FIELD(BYTE *, units, 0x2c + i * 0x18); unit; unit = FIELD(BYTE *, unit, 0x14)) {
+            uintptr_t vtable = FIELD(uintptr_t, unit, 0);
+            // uGUISubtitles drawing the ending's title text from the same resource
+            if (vtable == 0x10d0348 && resource && FIELD(void *, unit, 0xf0) == resource) {
+                FIELD(unsigned, unit, 0xc) &= ~UNIT_DRAWN;
+                FIELD(unsigned, unit, 0x148) &= ~1u;
+            }
+        }
+}
+
 static void THISCALL update_episode_ending(BYTE *screen)
 {
     episode_ending_tick = GetTickCount();
     episode_ending_seen = TRUE;
     ((void (THISCALL *)(BYTE *))0x79d760)(screen);
+    if (result_screen_seen && GetTickCount() - result_screen_tick < 1000u &&
+        (FIELD(unsigned, screen, 0xc) & UNIT_DRAWN))
+        hide_episode_ending(screen);
 }
 
 // Sets ZF while the episode ending runs; preserves every register and xmm0-7.
@@ -493,6 +531,11 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID reserved)
                                  (const BYTE *)&hooked_update, sizeof hooked_update)
             ? "Episode ending guard enabled; the game runs unchanged during episode endings.\r\n"
             : "Episode ending guard conflict; in-game changes stay as they are.\r\n");
+        const uintptr_t result_update = 0x81bae0;
+        const uintptr_t hooked_result_update = (uintptr_t)update_result_screen;
+        log_line(log, patch_code(0x108a3b0, (const BYTE *)&result_update,
+                                 (const BYTE *)&hooked_result_update, sizeof hooked_result_update)
+            ? "Results screen overlay fix enabled.\r\n" : "Results screen overlay fix conflict.\r\n");
         if (save_load_wait_scale != 1.0f) {
             // The game still closes save and load messages itself, only sooner.
             wait_scale = save_load_wait_scale;
