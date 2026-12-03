@@ -8,10 +8,10 @@
 
 #define DEFAULT_RENET_TIMEOUT_MS 3000u
 // The title scene updates every frame on the title screen and in the main menus.
-// Every change is limited to that scene; gameplay, episode endings and results stay native.
+// Changes other than the save and load waits are limited to that scene.
 #define TITLE_SCENE_GRACE_MS 1000u
 
-static BOOL remove_save_display_wait, remove_save_load_message_waits, auto_close_complete;
+static float save_load_wait_scale = 1.0f; // 1 / [ShortenWaits] SaveLoad
 static BOOL auto_confirm_information, auto_confirm_startup, auto_confirm_renet;
 static BOOL override_renet_timeout, skip_eye_sequence;
 static uint32_t renet_timeout_ms = DEFAULT_RENET_TIMEOUT_MS;
@@ -91,11 +91,9 @@ static void load_settings(HINSTANCE module)
     else
         memcpy(path + length, name, sizeof name);
 
-    remove_save_display_wait = setting_enabled(path, L"RemoveWaits", L"Enabled");
-    remove_save_load_message_waits = remove_save_display_wait;
-    auto_close_complete = setting_enabled(path, L"AutoConfirm", L"Messages");
-    auto_confirm_startup = auto_close_complete;
-    auto_confirm_information = auto_close_complete;
+    save_load_wait_scale = 1.0f / decimal_setting(path, L"ShortenWaits", L"SaveLoad", 10.0f, 1.0f, 100.0f);
+    auto_confirm_information = setting_enabled(path, L"AutoConfirm", L"Messages");
+    auto_confirm_startup = auto_confirm_information;
     auto_confirm_renet = setting_enabled(path, L"AutoConfirm", L"RENETFailure");
     override_renet_timeout = setting_enabled(path, L"RENETTimeout", L"Enabled");
     renet_timeout_ms = timeout_setting(path);
@@ -133,27 +131,31 @@ static BOOL __attribute__((used, target("general-regs-only"))) rerev_in_title_sc
     "movups 64(%esp), %xmm4; movups 80(%esp), %xmm5; movups 96(%esp), %xmm6; movups 112(%esp), %xmm7;" \
     "lea 128(%esp), %esp; popal;"
 
-// Replaces "mulss xmm0, [0x108a92c]" in the saving banner: no wait in the title scene only.
+static float wait_scale __asm__("rerev_wait_scale") __attribute__((used)) = 1.0f;
+
+// The wait stubs below apply everywhere: the game still opens and closes each message
+// in its own order, only the fixed waits are shorter.
+// Replaces "mulss xmm0, [0x108a92c]" in the saving banner.
 static void __attribute__((naked, used)) banner_timer(void)
 {
-    __asm__(IN_TITLE_SCENE "jz 1f; xorps %xmm0, %xmm0; ret; 1: mulss 0x108a92c, %xmm0; ret");
+    __asm__("mulss 0x108a92c, %xmm0; mulss rerev_wait_scale, %xmm0; ret");
 }
 
 // Replaces "mulss xmm0, [0x1097c74]" in the save flow message timers.
 static void __attribute__((naked, used)) save_message_timer(void)
 {
-    __asm__(IN_TITLE_SCENE "jz 1f; xorps %xmm0, %xmm0; ret; 1: mulss 0x1097c74, %xmm0; ret");
+    __asm__("mulss 0x1097c74, %xmm0; mulss rerev_wait_scale, %xmm0; ret");
 }
 
-// Replace "mov reg, [0x11e0534]; fld [reg+0x38]" in the load flow message timers.
+// Replace "mov reg, [0x11e0534]; fld [reg+0x38]" (one second) in the save and load message timers.
 static void __attribute__((naked, used)) load_message_timer_ecx(void)
 {
-    __asm__(IN_TITLE_SCENE "movl 0x11e0534, %ecx; jz 1f; fldz; ret; 1: flds 0x38(%ecx); ret");
+    __asm__("movl 0x11e0534, %ecx; flds 0x38(%ecx); fmuls rerev_wait_scale; ret");
 }
 
 static void __attribute__((naked, used)) load_message_timer_edx(void)
 {
-    __asm__(IN_TITLE_SCENE "movl 0x11e0534, %edx; jz 1f; fldz; ret; 1: flds 0x38(%edx); ret");
+    __asm__("movl 0x11e0534, %edx; flds 0x38(%edx); fmuls rerev_wait_scale; ret");
 }
 
 // Replaces "movss xmm0, [0x108c070]" (14.0) in the title exit wait.
@@ -209,15 +211,15 @@ static BOOL patch_call(uintptr_t site, const BYTE *expected, SIZE_T size, void (
     return patch_code(site, expected, replacement, size);
 }
 
-static BOOL remove_display_wait(void)
+static BOOL shorten_banner_wait(void)
 {
     // The existing state machine still waits for the close flag at object +0x274.
     return patch_call(0x822288, timer_setup + 5, 8, banner_timer);
 }
 
-static BOOL remove_save_load_waits(void)
+static BOOL shorten_save_load_waits(void)
 {
-    // Keep the save manager's busy checks and skip only the message timers.
+    // Keep the save manager's busy checks and shorten only the message timers.
     const BYTE save_timer[] = {0xf3, 0x0f, 0x59, 0x05, 0x74, 0x7c, 0x09, 0x01};
     const uintptr_t save_sites[] = {0x8b18d7, 0x8b190f, 0x8b20c3, 0x8b29e9, 0x8b3c12};
     BOOL applied = TRUE;
@@ -228,6 +230,8 @@ static BOOL remove_save_load_waits(void)
     const BYTE load_timer_edx[] = {0x8b, 0x15, 0x34, 0x05, 0x1e, 0x01, 0xd9, 0x42, 0x38};
     applied &= patch_call(0x8b1c53, load_timer_ecx, sizeof load_timer_ecx, load_message_timer_ecx);
     applied &= patch_call(0x8b248a, load_timer_edx, sizeof load_timer_edx, load_message_timer_edx);
+    // How long "Save successful." stays before the save flow closes it.
+    applied &= patch_call(0x8b30b6, load_timer_ecx, sizeof load_timer_ecx, load_message_timer_ecx);
     return applied;
 }
 
@@ -302,14 +306,6 @@ static BYTE THISCALL single_ok(BYTE *dialog)
         return ((BYTE (THISCALL *)(BYTE *))0x7c2ca0)(dialog);
     unsigned file = FIELD(unsigned, dialog, 0x2bc);
     unsigned id = FIELD(unsigned, dialog, 0x2b8);
-    if (auto_close_complete &&
-        FIELD(unsigned, dialog, 0x2a8) == 0 && FIELD(unsigned, dialog, 0x2b0) == 2 &&
-        save_load_complete(file, id)) {
-        // The timed success notice uses this close path, which advances the state itself.
-        ((void (THISCALL *)(BYTE *, unsigned))0x7c22f0)(dialog, 0);
-        return 0;
-    }
-
     // Save-related dialogs share this class. Only the known informational messages qualify.
     BOOL informational = (auto_confirm_startup && startup_autosave_notice(file, id)) ||
         (auto_confirm_information && ((file == 6 && id == 0x20) ||
@@ -480,18 +476,18 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID reserved)
         load_settings(module);
         // Every other change checks this hook, so it is installed first and always.
         log_line(log, install_call(0x84152b, 0x83cc60, (uintptr_t)update_title_scene)
-            ? "Title scene hook enabled; changes apply only on the title screen and main menus.\r\n"
+            ? "Title scene hook enabled; changes other than save and load waits apply only on the title screen and main menus.\r\n"
             : "Title scene patch conflict; all changes stay inactive.\r\n");
-        if (remove_save_display_wait)
-            log_line(log, remove_display_wait()
-                ? "Save display wait disabled.\r\n" : "Save display timer patch conflict.\r\n");
-        if (remove_save_load_message_waits)
-            log_line(log, remove_save_load_waits()
-                ? "Save and load message waits disabled.\r\n" : "Save or load message timer patch conflict.\r\n");
+        if (save_load_wait_scale != 1.0f) {
+            // The game still closes save and load messages itself, only sooner.
+            wait_scale = save_load_wait_scale;
+            log_line(log, shorten_banner_wait() && shorten_save_load_waits()
+                ? "Save and load waits shortened everywhere.\r\n" : "Save or load wait patch conflict.\r\n");
+        }
         if (override_renet_timeout)
             log_line(log, install_renet_timeout()
                 ? "RE.NET timeout override enabled.\r\n" : "RE.NET timeout patch conflict.\r\n");
-        if (auto_close_complete || auto_confirm_information || auto_confirm_startup)
+        if (auto_confirm_information || auto_confirm_startup)
             log_line(log, install_call(0x7c376e, 0x7c2ca0, (uintptr_t)single_ok)
                 ? "Single OK hook enabled.\r\n" : "Single OK patch conflict.\r\n");
         if (auto_confirm_startup) {

@@ -2,7 +2,7 @@
 
 Enough with pressing OK! The game saves and asks you to confirm all the time, makes you wait for a slow RE.NET connection, and plays a long transition after the title screen. This mod cuts that down so you get back to playing sooner.
 
-An ASI mod for the Steam version of Resident Evil Revelations. It confirms messages that have a single OK button, removes the fixed wait of save and load messages, and gives up on an unresponsive RE.NET connection after 3 seconds. The title screen, menus and messages play their animations at 4× speed, and the eye sequence after the title screen is skipped. Each feature and speed can be changed in a settings file. All changes apply only on the title screen and in the main menus; gameplay, episode endings and result screens run unchanged.
+An ASI mod for the Steam version of Resident Evil Revelations. It confirms messages that have a single OK button, shortens the fixed waits of save and load messages to a tenth, and gives up on an unresponsive RE.NET connection after 3 seconds. The title screen, menus and messages play their animations at 4× speed, and the eye sequence after the title screen is skipped. Each feature and speed can be changed in a settings file. The shorter save and load waits apply everywhere. All other changes apply only on the title screen and in the main menus, so gameplay, episode endings and result screens keep their normal flow.
 
 [한국어](README.ko.md)
 
@@ -25,9 +25,9 @@ Edit `RERev.UISpeedTweaks.ini` with a text editor, then restart the game. A miss
 
 | Section | Key | Default | Range | What it changes |
 |---|---|---|---|---|
-| `[AutoConfirm]` | `Messages` | 1 | 0–1 | Confirms save/load complete messages, the startup autosave notice and other single-OK information messages |
+| `[AutoConfirm]` | `Messages` | 1 | 0–1 | Confirms the startup autosave notice and other single-OK information messages |
 | `[AutoConfirm]` | `RENETFailure` | 1 | 0–1 | Confirms the RE.NET connection failure message |
-| `[RemoveWaits]` | `Enabled` | 1 | 0–1 | Removes the fixed wait of the saving indicator and save/load messages |
+| `[ShortenWaits]` | `SaveLoad` | 10 | 1–100 | Divides the fixed waits of the saving indicator and save/load messages such as "Save successful." (`1` keeps the original wait) |
 | `[RENETTimeout]` | `Enabled` | 1 | 0–1 | Limits how long the game waits for RE.NET |
 | `[RENETTimeout]` | `Seconds` | 3 | 1 or more | RE.NET time limit in seconds |
 | `[SkipTitleEyeSequence]` | `Enabled` | 1 | 0–1 | Fades the eye sequence after the title screen to black and skips the rest |
