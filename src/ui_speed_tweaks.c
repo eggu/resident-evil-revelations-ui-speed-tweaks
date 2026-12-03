@@ -456,13 +456,14 @@ static uint32_t THISCALL play_movie(void *player, const char *name, uint32_t a, 
         player, name, a, b, c, d);
 }
 
-// The cutscene player asks this while a movie plays; "finished" makes it stop and fade out
-// the same way it does at the natural end of the movie.
-static BYTE THISCALL movie_finished(void *movie)
+// While a movie plays (player state 5), the player first asks whether the movie has stopped,
+// then checks the skip input. Answering "stopped" for the recap takes the native skip path:
+// the second check still sees the movie running, so the player treats it as skipped and stops it.
+static BYTE THISCALL movie_stopped(void *movie)
 {
     if (episode_recap(current_movie))
         return 1;
-    return ((BYTE (THISCALL *)(void *))0x8741b0)(movie);
+    return ((BYTE (THISCALL *)(void *))0x8741f0)(movie);
 }
 
 static void log_line(HANDLE log, const char *status)
@@ -531,12 +532,12 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID reserved)
                 ? "Title scene fade-out speed override enabled.\r\n" : "Title scene fade-out patch conflict.\r\n");
         if (skip_episode_recap) {
             const uintptr_t play_calls[] = {0x430020, 0x439eb4, 0x43baf3, 0x74d0cb, 0x785c04};
-            const uintptr_t finished_calls[] = {0x785ca0, 0x785d74};
+            const uintptr_t stopped_calls[] = {0x78604a, 0x78613a};
             BOOL applied = TRUE;
             for (unsigned i = 0; i < sizeof play_calls / sizeof *play_calls; ++i)
                 applied &= install_call(play_calls[i], 0x785580, (uintptr_t)play_movie);
-            for (unsigned i = 0; i < sizeof finished_calls / sizeof *finished_calls; ++i)
-                applied &= install_call(finished_calls[i], 0x8741b0, (uintptr_t)movie_finished);
+            for (unsigned i = 0; i < sizeof stopped_calls / sizeof *stopped_calls; ++i)
+                applied &= install_call(stopped_calls[i], 0x8741f0, (uintptr_t)movie_stopped);
             log_line(log, applied ? "Episode recap skip enabled.\r\n" : "Episode recap patch conflict.\r\n");
         }
         if (skip_eye_sequence)
