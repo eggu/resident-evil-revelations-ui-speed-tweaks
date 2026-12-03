@@ -15,7 +15,7 @@ static uint32_t renet_timeout_ms = DEFAULT_RENET_TIMEOUT_MS;
 static float eye_fade_seconds;
 static float menu_timeline_speed, menu_fade_speed, main_menu_opening_speed;
 static float title_timeline_speed, title_exit_timer_speed, title_exit_fade_speed;
-static float message_speed;
+static float message_speed, raid_result_speed;
 
 static BOOL setting_enabled(const WCHAR *path, const WCHAR *section, const WCHAR *key)
 {
@@ -105,6 +105,7 @@ static void load_settings(HINSTANCE module)
     menu_fade_speed = menu_timeline_speed;
     main_menu_opening_speed = menu_timeline_speed;
     message_speed = animation_speed(path, L"Messages");
+    raid_result_speed = animation_speed(path, L"RaidResult");
 }
 
 // Results stayed undrawn behind the episode ending in builds with every change active, while a
@@ -388,6 +389,28 @@ static BOOL install_input_branch(uintptr_t site, const BYTE original[6], uintptr
     return patch_code(site, original, replacement, sizeof replacement);
 }
 
+// Game mode at [[0x1169108]+0x24]+0x20: 0 = campaign, 1 = Raid (the results screen reads Raid scores then).
+static BOOL raid_mode(void)
+{
+    BYTE *game = *(BYTE **)0x1169108;
+    BYTE *mode = game ? FIELD(BYTE *, game, 0x24) : NULL;
+    return mode && FIELD(unsigned, mode, 0x20) == 1;
+}
+
+// Raid results run as uGUI_Result state 4, whose steps wait on timers fed by the screen's frame
+// delta at +0x1c (about one second per step). Scale that delta while the step runs.
+static void THISCALL raid_result_step(BYTE *screen)
+{
+    if (!raid_mode() || !rerev_changes_allowed()) {
+        ((void (THISCALL *)(BYTE *))0x81d850)(screen);
+        return;
+    }
+    const float delta = FIELD(float, screen, 0x1c);
+    FIELD(float, screen, 0x1c) = delta * raid_result_speed;
+    ((void (THISCALL *)(BYTE *))0x81d850)(screen);
+    FIELD(float, screen, 0x1c) = delta;
+}
+
 static float timeline_speed(BYTE *screen)
 {
     switch (FIELD(uintptr_t, screen, 0)) {
@@ -399,6 +422,9 @@ static float timeline_speed(BYTE *screen)
         return title_scene && FIELD(unsigned, title_scene, 0x30) == 0x1e
             ? main_menu_opening_speed : 1.0f;
     }
+    case 0x108a390: // uGUI_Result
+    case 0x108a060: // uGUI_CutInReward
+        return raid_mode() ? raid_result_speed : 1.0f;
     case 0x108a934: // Out-of-game saving banner
         return message_speed;
     case 0x108c080: // Title
@@ -573,6 +599,13 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID reserved)
         if (title_exit_fade_speed != 1.0f)
             log_line(log, install_call(0x83d06f, 0x8cabb0, (uintptr_t)title_fade_out)
                 ? "Title scene fade-out speed override enabled.\r\n" : "Title scene fade-out patch conflict.\r\n");
+        if (raid_result_speed != 1.0f) {
+            const uintptr_t raid_step = 0x81d850;
+            const uintptr_t hooked_raid_step = (uintptr_t)raid_result_step;
+            log_line(log, patch_code(0x108a2a8, (const BYTE *)&raid_step, (const BYTE *)&hooked_raid_step,
+                                     sizeof hooked_raid_step)
+                ? "Raid results speed override enabled.\r\n" : "Raid results patch conflict.\r\n");
+        }
         if (skip_episode_recap) {
             const uintptr_t play_calls[] = {0x430020, 0x439eb4, 0x43baf3, 0x74d0cb, 0x785c04};
             const uintptr_t stopped_calls[] = {0x78604a, 0x78613a};
@@ -587,7 +620,7 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID reserved)
             log_line(log, install_call(0x84152b, 0x83cc60, (uintptr_t)update_title_scene)
                 ? "Title eye sequence shortened.\r\n" : "Title eye sequence patch conflict.\r\n");
         if (menu_timeline_speed != 1.0f || title_timeline_speed != 1.0f || main_menu_opening_speed != 1.0f ||
-            message_speed != 1.0f)
+            message_speed != 1.0f || raid_result_speed != 1.0f)
             log_line(log, install_call(0x847453, 0xba0700, (uintptr_t)menu_timeline)
                 ? "UI timeline speed hook enabled.\r\n" : "UI timeline patch conflict.\r\n");
         if (menu_fade_speed != 1.0f) {
