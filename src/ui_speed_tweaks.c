@@ -105,7 +105,7 @@ static void load_settings(HINSTANCE module)
     menu_fade_speed = menu_timeline_speed;
     main_menu_opening_speed = menu_timeline_speed;
     message_speed = animation_speed(path, L"Messages");
-    raid_result_speed = animation_speed(path, L"RaidResult");
+    raid_result_speed = decimal_setting(path, L"AnimationSpeed", L"RaidResult", 3.0f, 0.25f, 16.0f);
 }
 
 // Results stayed undrawn behind the episode ending in builds with every change active, while a

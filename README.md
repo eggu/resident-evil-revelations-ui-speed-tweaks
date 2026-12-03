@@ -36,7 +36,7 @@ Edit `RERev.UISpeedTweaks.ini` with a text editor, then restart the game. A miss
 | `[AnimationSpeed]` | `Title` | 4 | 0.25–16 | Title screen animations, and the wait and fade after pressing start |
 | `[AnimationSpeed]` | `Menu` | 4 | 0.25–16 | Menu animations and fades, including the pause menu, save slot screen and main menu opening |
 | `[AnimationSpeed]` | `Messages` | 4 | 0.25–16 | Message window animations and fades, such as the quit confirmation, save/load messages and RE.NET messages |
-| `[AnimationSpeed]` | `RaidResult` | 4 | 0.25–16 | Raid results: the waits between steps and the window and reward animations |
+| `[AnimationSpeed]` | `RaidResult` | 3 | 0.25–16 | Raid results: the waits between steps and the window and reward animations |
 
 On/off keys use `1` for on and `0` for off. Speeds are multipliers: `1` keeps the original speed and turns that change off. A value outside its range uses the default.
 
