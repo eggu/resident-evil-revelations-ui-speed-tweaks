@@ -2,7 +2,7 @@
 
 Enough with pressing OK! The game saves and asks you to confirm all the time, makes you wait for a slow RE.NET connection, and plays a long transition after the title screen. This mod cuts that down so you get back to playing sooner.
 
-An ASI mod for the Steam version of Resident Evil Revelations. It confirms messages that have a single OK button, shortens the fixed waits of save and load messages to a tenth, and gives up on an unresponsive RE.NET connection after 3 seconds. The title screen, menus and messages play their animations at 4× speed, and the eye sequence after the title screen is skipped. Each feature and speed can be changed in a settings file. While an episode ending plays, the game runs unchanged except for the shorter save/load waits, so the results screen always follows.
+An ASI mod for the Steam version of Resident Evil Revelations. It confirms messages that have a single OK button, shortens the fixed waits of save and load messages to a tenth, and gives up on an unresponsive RE.NET connection after 3 seconds. The title screen, menus and messages play their animations at 4× speed, the eye sequence after the title screen is skipped, and so is the "Previously on" recap at the start of each episode. Each feature and speed can be changed in a settings file. While an episode ending plays, the game runs unchanged except for the shorter save/load waits, so the results screen always follows.
 
 [한국어](README.ko.md)
 
@@ -32,6 +32,7 @@ Edit `RERev.UISpeedTweaks.ini` with a text editor, then restart the game. A miss
 | `[RENETTimeout]` | `Seconds` | 3 | 1 or more | RE.NET time limit in seconds |
 | `[SkipTitleEyeSequence]` | `Enabled` | 1 | 0–1 | Fades the eye sequence after the title screen to black and skips the rest |
 | `[SkipTitleEyeSequence]` | `FadeSpeed` | 4 | 0.25–16 | Speed of that fade (`1` takes 0.5 seconds) |
+| `[SkipEpisodeRecap]` | `Enabled` | 1 | 0–1 | Skips the "Previously on" recap at the start of episodes 2 to 12 |
 | `[AnimationSpeed]` | `Title` | 4 | 0.25–16 | Title screen animations, and the wait and fade after pressing start |
 | `[AnimationSpeed]` | `Menu` | 4 | 0.25–16 | Menu animations and fades, including the pause menu, save slot screen and main menu opening |
 | `[AnimationSpeed]` | `Messages` | 4 | 0.25–16 | Message window animations and fades, such as the quit confirmation, save/load messages and RE.NET messages |

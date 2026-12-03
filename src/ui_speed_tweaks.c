@@ -10,7 +10,7 @@
 
 static float save_load_wait_scale = 1.0f; // 1 / [ShortenWaits] SaveLoad
 static BOOL auto_confirm_information, auto_confirm_startup, auto_confirm_renet;
-static BOOL override_renet_timeout, skip_eye_sequence;
+static BOOL override_renet_timeout, skip_eye_sequence, skip_episode_recap;
 static uint32_t renet_timeout_ms = DEFAULT_RENET_TIMEOUT_MS;
 static float eye_fade_seconds;
 static float menu_timeline_speed, menu_fade_speed, main_menu_opening_speed;
@@ -95,6 +95,7 @@ static void load_settings(HINSTANCE module)
     override_renet_timeout = setting_enabled(path, L"RENETTimeout", L"Enabled");
     renet_timeout_ms = timeout_setting(path);
     skip_eye_sequence = setting_enabled(path, L"SkipTitleEyeSequence", L"Enabled");
+    skip_episode_recap = setting_enabled(path, L"SkipEpisodeRecap", L"Enabled");
     // ponytail: 0.5 s base keeps the measured 0.125 s fade at the default 4x.
     eye_fade_seconds = 0.5f / decimal_setting(path, L"SkipTitleEyeSequence", L"FadeSpeed", 4.0f, 0.25f, 16.0f);
     title_timeline_speed = animation_speed(path, L"Title");
@@ -438,6 +439,32 @@ static BYTE THISCALL update_title_scene(BYTE *scene)
     return ((BYTE (THISCALL *)(BYTE *))0x83cc60)(scene);
 }
 
+// Cutscene movies play from demo\d3\<name>\<name>.wmv. Episodes 2 to 12 open with a
+// "Previously on" recap named <episode>1_010_0, with the episode written as 2-9, a, b or c.
+static char current_movie[16];
+
+static BOOL episode_recap(const char *name)
+{
+    return ((name[0] >= '2' && name[0] <= '9') || (name[0] >= 'a' && name[0] <= 'c')) &&
+           !strcmp(name + 1, "1_010_0");
+}
+
+static uint32_t THISCALL play_movie(void *player, const char *name, uint32_t a, uint32_t b, uint32_t c, uint32_t d)
+{
+    lstrcpynA(current_movie, name ? name : "", sizeof current_movie);
+    return ((uint32_t (THISCALL *)(void *, const char *, uint32_t, uint32_t, uint32_t, uint32_t))0x785580)(
+        player, name, a, b, c, d);
+}
+
+// The cutscene player asks this while a movie plays; "finished" makes it stop and fade out
+// the same way it does at the natural end of the movie.
+static BYTE THISCALL movie_finished(void *movie)
+{
+    if (episode_recap(current_movie))
+        return 1;
+    return ((BYTE (THISCALL *)(void *))0x8741b0)(movie);
+}
+
 static void log_line(HANDLE log, const char *status)
 {
     DWORD written;
@@ -502,6 +529,16 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID reserved)
         if (title_exit_fade_speed != 1.0f)
             log_line(log, install_call(0x83d06f, 0x8cabb0, (uintptr_t)title_fade_out)
                 ? "Title scene fade-out speed override enabled.\r\n" : "Title scene fade-out patch conflict.\r\n");
+        if (skip_episode_recap) {
+            const uintptr_t play_calls[] = {0x430020, 0x439eb4, 0x43baf3, 0x74d0cb, 0x785c04};
+            const uintptr_t finished_calls[] = {0x785ca0, 0x785d74};
+            BOOL applied = TRUE;
+            for (unsigned i = 0; i < sizeof play_calls / sizeof *play_calls; ++i)
+                applied &= install_call(play_calls[i], 0x785580, (uintptr_t)play_movie);
+            for (unsigned i = 0; i < sizeof finished_calls / sizeof *finished_calls; ++i)
+                applied &= install_call(finished_calls[i], 0x8741b0, (uintptr_t)movie_finished);
+            log_line(log, applied ? "Episode recap skip enabled.\r\n" : "Episode recap patch conflict.\r\n");
+        }
         if (skip_eye_sequence)
             log_line(log, install_call(0x84152b, 0x83cc60, (uintptr_t)update_title_scene)
                 ? "Title eye sequence shortened.\r\n" : "Title eye sequence patch conflict.\r\n");
