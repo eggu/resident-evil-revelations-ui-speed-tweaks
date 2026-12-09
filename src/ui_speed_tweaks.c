@@ -257,8 +257,7 @@ static uint32_t THISCALL create_renet_request(void *steam_http, int method, cons
             path = end + 1;
     if (end - path == 9 && (!memcmp(path, "regrw.php", 9) || !memcmp(path, "regev.php", 9))) {
         // ISteamHTTP002 slot 23 sets the total deadline before SendHTTPRequest.
-        if (!((BYTE (THISCALL *)(void *, uint32_t, uint32_t))methods[23])(steam_http, request, renet_timeout_ms))
-            OutputDebugStringA("RERev UI Speed Tweaks: RE.NET request timeout was rejected.\r\n");
+        ((BYTE (THISCALL *)(void *, uint32_t, uint32_t))methods[23])(steam_http, request, renet_timeout_ms);
     }
     return request;
 }
@@ -495,7 +494,6 @@ static BYTE THISCALL movie_stopped(void *movie)
 static void log_line(HANDLE log, const char *status)
 {
     DWORD written;
-    OutputDebugStringA(status);
     if (log != INVALID_HANDLE_VALUE)
         WriteFile(log, status, (DWORD)lstrlenA(status), &written, NULL);
 }
