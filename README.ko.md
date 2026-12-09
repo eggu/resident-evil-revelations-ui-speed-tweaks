@@ -58,7 +58,7 @@ Python 3.10 이상과 `i686-w64-mingw32-gcc`가 필요합니다.
 python3 build.py
 ```
 
-결과물은 `dist/RERev-UI-Speed-Tweaks-1.0.2.zip`에 만들어집니다. 빌드에는 게임이 필요 없습니다.
+결과물은 `dist/RERev-UI-Speed-Tweaks-1.0.3.zip`에 만들어집니다. 빌드에는 게임이 필요 없습니다.
 
 ## 라이선스
 

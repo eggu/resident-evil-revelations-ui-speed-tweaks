@@ -58,7 +58,7 @@ Requires Python 3.10+ and `i686-w64-mingw32-gcc`:
 python3 build.py
 ```
 
-The package is written to `dist/RERev-UI-Speed-Tweaks-1.0.2.zip`. Building does not need the game.
+The package is written to `dist/RERev-UI-Speed-Tweaks-1.0.3.zip`. Building does not need the game.
 
 ## License
 
